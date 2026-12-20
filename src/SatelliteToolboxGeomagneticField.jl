@@ -3,11 +3,10 @@ module SatelliteToolboxGeomagneticField
 using LinearAlgebra
 using PrecompileTools
 using ReferenceFrameRotations
-using SatelliteToolboxLegendre
+using SatelliteToolboxBase
 using SatelliteToolboxTransformations
+using SolidHarmonicExpansions: Irregular, Schmidt, SphericalPoint, gradient
 using StaticArrays
-
-import SatelliteToolboxBase: LowerTriangularStorage, RowMajor
 
 ############################################################################################
 #                                        Constants                                         #
@@ -29,16 +28,12 @@ include("./igrf/igrf.jl")
 
 @setup_workload begin
     @compile_workload begin
-        P  = Matrix{Float64}(undef, 14, 14)
-        dP = similar(P)
-
         # We use two dates to compile both the interpolation branch (date before the last
         # year with measurements) and the extrapolation branch (date after it).
         for date in (2020.0, 2026.0)
             igrf(date, 6500e3, 0.5, 0.5)
             igrf(date, 400e3, 0.5, 0.5, Val(:geodetic))
-            igrf(date, 6500e3, 0.5, 0.5; P = P, dP = dP)
-            igrf(date, 6500e3, 0.5, 0.5; P = P, dP = dP, show_warnings = Val(false))
+            igrf(date, 6500e3, 0.5, 0.5; show_warnings = Val(false))
             igrfd(date, 6500e3, 30.0, 30.0)
             igrfd(date, 400e3, 30.0, 30.0, Val(:geodetic))
         end

@@ -19,10 +19,6 @@ const igrf14_geodetic_test   = readdlm("./IGRF14_test_geodetic.txt")
 # -- Function: igrf ------------------------------------------------------------------------
 
 @testset "Function: igrf" begin
-    # Auxiliary variables to use the version without allocations.
-    P  = Matrix{Float64}(undef, 14, 14)
-    dP = similar(P)
-
     # Testing the geocentric part of the algorithm.
     for i in 1:size(igrf14_geocentric_test, 1)
         date  = igrf14_geocentric_test[i, 1]
@@ -41,17 +37,11 @@ const igrf14_geodetic_test   = readdlm("./IGRF14_test_geodetic.txt")
 
         if date <= 2030
             Ba = igrf(date, 1000r, deg2rad(90 - colat), deg2rad(elong))
-            Bn = igrf(date, 1000r, deg2rad(90 - colat), deg2rad(elong); P = P, dP = dP)
         else
             Ba = @test_logs (
                 :warn,
                 "The magnetic field computed with this IGRF version may be of reduced accuracy for years greater than 2030.",
             ) igrf(date, 1000r, deg2rad(90 - colat), deg2rad(elong))
-
-            Bn = @test_logs (
-                :warn,
-                "The magnetic field computed with this IGRF version may be of reduced accuracy for years greater than 2030.",
-            ) igrf(date, 1000r, deg2rad(90 - colat), deg2rad(elong); P = P, dP = dP)
         end
 
         x, y, z = Ba[:]
@@ -62,7 +52,6 @@ const igrf14_geodetic_test   = readdlm("./IGRF14_test_geodetic.txt")
         @test y ≈ yt atol = 3e-1
         @test z ≈ zt atol = 3e-1
         @test f ≈ ft atol = 3e-1
-        @test Ba == Bn
     end
 
     # Testing the geodetic part of the algorithm.
@@ -83,33 +72,11 @@ const igrf14_geodetic_test   = readdlm("./IGRF14_test_geodetic.txt")
 
         if date <= 2030
             Ba = igrf(date, 1000h, deg2rad(90 - colat), deg2rad(elong), Val(:geodetic))
-            Bn = igrf(
-                date,
-                1000h,
-                deg2rad(90 - colat),
-                deg2rad(elong),
-                Val(:geodetic);
-                P = P,
-                dP = dP,
-            )
         else
             Ba = @test_logs (
                 :warn,
                 "The magnetic field computed with this IGRF version may be of reduced accuracy for years greater than 2030.",
             ) igrf(date, 1000h, deg2rad(90 - colat), deg2rad(elong), Val(:geodetic))
-
-            Bn = @test_logs (
-                :warn,
-                "The magnetic field computed with this IGRF version may be of reduced accuracy for years greater than 2030.",
-            ) igrf(
-                date,
-                1000h,
-                deg2rad(90 - colat),
-                deg2rad(elong),
-                Val(:geodetic);
-                P = P,
-                dP = dP,
-            )
         end
 
         x, y, z = Ba[:]
@@ -120,7 +87,6 @@ const igrf14_geodetic_test   = readdlm("./IGRF14_test_geodetic.txt")
         @test y ≈ yt atol = 3e-1
         @test z ≈ zt atol = 3e-1
         @test f ≈ ft atol = 3e-1
-        @test Ba == Bn
     end
 
     # == Reduced Degree ====================================================================
@@ -151,26 +117,6 @@ const igrf14_geodetic_test   = readdlm("./IGRF14_test_geodetic.txt")
 
     @test acosd(dot(B1 / norm(B1), B2 / norm(B2))) < 0.01
 
-    # Testing the version in which we provide the matrices to the associated Legendre
-    # functions.
-    Pred  = zeros(5, 5)
-    dPred = zeros(5, 5)
-
-    Bref = igrf(2020.4452, 6515e3, 0.45, -1.34; max_degree = 4)
-    B1   = igrf(2020.4452, 6515e3, 0.45, -1.34; P = Pred, dP = dPred, max_degree = 4)
-
-    @test B1 == Bref
-
-    # Matrices larger than `max_degree + 1 × max_degree + 1` must also be supported and
-    # must not change the result.
-    Pbig  = zeros(20, 20)
-    dPbig = zeros(20, 20)
-
-    Bref = igrf(2020.4452, 6515e3, 0.45, -1.34)
-    B1   = igrf(2020.4452, 6515e3, 0.45, -1.34; P = Pbig, dP = dPbig)
-
-    @test B1 == Bref
-
     # -- Geodetic --------------------------------------------------------------------------
 
     # If `max_degree` is equal or lower than 0, the results must be the same as if
@@ -196,26 +142,6 @@ const igrf14_geodetic_test   = readdlm("./IGRF14_test_geodetic.txt")
     B2 = igrf(2020.4452, 752e3, 0.45, -1.34, Val(:geodetic); max_degree = 12)
 
     @test acosd(dot(B1 / norm(B1), B2 / norm(B2))) < 0.01
-
-    # Testing the version in which we provide the matrices to the associated Legendre
-    # functions.
-    Pred  = zeros(5, 5)
-    dPred = zeros(5, 5)
-
-    Bref = igrf(2020.4452, 752e3, 0.45, -1.34, Val(:geodetic); max_degree = 4)
-    B1   = igrf(2020.4452, 752e3, 0.45, -1.34, Val(:geodetic); P = Pred, dP = dPred, max_degree = 4)
-
-    @test B1 == Bref
-
-    # Matrices larger than `max_degree + 1 × max_degree + 1` must also be supported and
-    # must not change the result.
-    Pbig  = zeros(20, 20)
-    dPbig = zeros(20, 20)
-
-    Bref = igrf(2020.4452, 752e3, 0.45, -1.34, Val(:geodetic))
-    B1   = igrf(2020.4452, 752e3, 0.45, -1.34, Val(:geodetic); P = Pbig, dP = dPbig)
-
-    @test B1 == Bref
 
     # == Float32 ===========================================================================
 
@@ -263,9 +189,15 @@ end
     end
 end
 
+@testset "Ignored Keywords" begin
+    P = zeros(1, 1)
+
+    for f in (igrf, igrfd), R in (Val(:geocentric), Val(:geodetic))
+        @test f(2020, 7000e3, 0.5, 0.5, R; P = P, dP = P) == f(2020, 7000e3, 0.5, 0.5, R)
+    end
+end
+
 @testset "Function: igrf [Warnings]" begin
-    P = zeros(14, 14)
-    dP = zeros(14, 14)
     msg = "The magnetic field computed with this IGRF version may be of reduced accuracy for years greater than 2030."
 
     for R in (Val(:geocentric), Val(:geodetic))
@@ -277,9 +209,6 @@ end
         # The warning must be suppressed with `Val(false)`.
         @test_nowarn igrf(2031, 7000e3, 0.5, 0.5, R; show_warnings = Val(false))
         @test_nowarn igrfd(2031, 7000e3, 30, 30, R; show_warnings = Val(false))
-        @test_nowarn igrf(
-            2031, 7000e3, 0.5, 0.5, R; P = P, dP = dP, show_warnings = Val(false)
-        )
 
         # No warning must be printed for dates up to the reliable year.
         @test_nowarn igrf(2030, 7000e3, 0.5, 0.5, R)
@@ -288,33 +217,11 @@ end
 end
 
 @testset "Function: igrf [ERRORS]" begin
-    P₀  = zeros(10, 10)
-    dP₀ = zeros(10, 10)
-    P₁  = zeros(15, 15)
-    dP₁ = zeros(15, 15)
-    R0  = 6378.137e3
+    R0 = 6378.137e3
 
-    @test_throws ArgumentError igrf(
-        2020, 140e3, π / 4, π / 2, Val(:geodetic); P = P₀, dP = dP₀
-    )
-    @test_throws ArgumentError igrf(
-        2020, 140e3, π / 4, π / 2, Val(:geodetic); P = P₀, dP = dP₁
-    )
-    @test_throws ArgumentError igrf(
-        2020, 140e3, π / 4, π / 2, Val(:geodetic); P = P₁, dP = dP₀
-    )
-    @test_nowarn igrf(2020, 140e3, π / 4, π / 2, Val(:geodetic); P = P₁, dP = dP₁)
+    @test_nowarn igrf(2020, 140e3, π / 4, π / 2, Val(:geodetic))
 
-    @test_throws ArgumentError igrf(
-        2020, R0 + 140e3, π / 4, π / 2, Val(:geocentric); P = P₀, dP = dP₀
-    )
-    @test_throws ArgumentError igrf(
-        2020, R0 + 140e3, π / 4, π / 2, Val(:geocentric); P = P₀, dP = dP₁
-    )
-    @test_throws ArgumentError igrf(
-        2020, R0 + 140e3, π / 4, π / 2, Val(:geocentric); P = P₁, dP = dP₀
-    )
-    @test_nowarn igrf(2020, R0 + 140e3, π / 4, π / 2, Val(:geocentric); P = P₁, dP = dP₁)
+    @test_nowarn igrf(2020, R0 + 140e3, π / 4, π / 2, Val(:geocentric))
 
     @test_throws ArgumentError igrf(1899.9, R0 + 140e3, π / 4, π / 2, Val(:geocentric))
     @test_throws ArgumentError igrf(2035.1, R0 + 140e3, π / 4, π / 2, Val(:geocentric))
@@ -337,10 +244,6 @@ end
 # -- Function: igrfd -----------------------------------------------------------------------
 
 @testset "Function: igrfd" begin
-    # Auxiliary variables to use the version without allocations.
-    P  = Matrix{Float64}(undef, 14, 14)
-    dP = similar(P)
-
     # Testing the geocentric part of the algorithm.
     for i in 1:size(igrf14_geocentric_test, 1)
         date  = igrf14_geocentric_test[i, 1]
@@ -359,17 +262,11 @@ end
 
         if date <= 2030
             Ba = igrfd(date, 1000r, 90 - colat, elong)
-            Bn = igrfd(date, 1000r, 90 - colat, elong; P = P, dP = dP)
         else
             Ba = @test_logs (
                 :warn,
                 "The magnetic field computed with this IGRF version may be of reduced accuracy for years greater than 2030.",
             ) igrfd(date, 1000r, 90 - colat, elong)
-
-            Bn = @test_logs (
-                :warn,
-                "The magnetic field computed with this IGRF version may be of reduced accuracy for years greater than 2030.",
-            ) igrfd(date, 1000r, 90 - colat, elong; P = P, dP = dP)
         end
 
         x, y, z = Ba[:]
@@ -380,7 +277,6 @@ end
         @test y ≈ yt atol = 3e-1
         @test z ≈ zt atol = 3e-1
         @test f ≈ ft atol = 3e-1
-        @test Ba == Bn
     end
 
     # Testing the geodetic part of the algorithm.
@@ -401,17 +297,11 @@ end
 
         if date <= 2030
             Ba = igrfd(date, 1000h, 90 - colat, elong, Val(:geodetic))
-            Bn = igrfd(date, 1000h, 90 - colat, elong, Val(:geodetic); P = P, dP = dP)
         else
             Ba = @test_logs (
                 :warn,
                 "The magnetic field computed with this IGRF version may be of reduced accuracy for years greater than 2030.",
             ) igrfd(date, 1000h, 90 - colat, elong, Val(:geodetic))
-
-            Bn = @test_logs (
-                :warn,
-                "The magnetic field computed with this IGRF version may be of reduced accuracy for years greater than 2030.",
-            ) igrfd(date, 1000h, 90 - colat, elong, Val(:geodetic); P = P, dP = dP)
         end
 
         x, y, z = Ba[:]
@@ -422,7 +312,6 @@ end
         @test y ≈ yt atol = 3e-1
         @test z ≈ zt atol = 3e-1
         @test f ≈ ft atol = 3e-1
-        @test Ba == Bn
     end
 
     # == Reduced Degree ====================================================================
@@ -453,26 +342,6 @@ end
 
     @test acosd(dot(B1 / norm(B1), B2 / norm(B2))) < 0.01
 
-    # Testing the version in which we provide the matrices to the associated Legendre
-    # functions.
-    Pred  = zeros(5, 5)
-    dPred = zeros(5, 5)
-
-    Bref = igrfd(2020.4452, 6515e3, -19, 106; max_degree = 4)
-    B1   = igrfd(2020.4452, 6515e3, -19, 106; P = Pred, dP = dPred, max_degree = 4)
-
-    @test B1 == Bref
-
-    # Matrices larger than `max_degree + 1 × max_degree + 1` must also be supported and
-    # must not change the result.
-    Pbig  = zeros(20, 20)
-    dPbig = zeros(20, 20)
-
-    Bref = igrfd(2020.4452, 6515e3, -19, 106)
-    B1   = igrfd(2020.4452, 6515e3, -19, 106; P = Pbig, dP = dPbig)
-
-    @test B1 == Bref
-
     # -- Geodetic --------------------------------------------------------------------------
 
     # If `max_degree` is equal or lower than 0, the results must be the same as if
@@ -499,26 +368,6 @@ end
 
     @test acosd(dot(B1 / norm(B1), B2 / norm(B2))) < 0.01
 
-    # Testing the version in which we provide the matrices to the associated Legendre
-    # functions.
-    Pred  = zeros(5, 5)
-    dPred = zeros(5, 5)
-
-    Bref = igrfd(2020.4452, 752e3, -19, 106, Val(:geodetic); max_degree = 4)
-    B1   = igrfd(2020.4452, 752e3, -19, 106, Val(:geodetic); P = Pred, dP = dPred, max_degree = 4)
-
-    @test B1 == Bref
-
-    # Matrices larger than `max_degree + 1 × max_degree + 1` must also be supported and
-    # must not change the result.
-    Pbig  = zeros(20, 20)
-    dPbig = zeros(20, 20)
-
-    Bref = igrfd(2020.4452, 752e3, -19, 106, Val(:geodetic))
-    B1   = igrfd(2020.4452, 752e3, -19, 106, Val(:geodetic); P = Pbig, dP = dPbig)
-
-    @test B1 == Bref
-
     # == Float32 ===========================================================================
 
     Bf32 = igrfd(2020.4452, 6515.0f3, -25.0f0, -45.0f0)
@@ -535,27 +384,11 @@ end
 end
 
 @testset "Function: igrfd [ERRORS]" begin
-    P₀  = zeros(10, 10)
-    dP₀ = zeros(10, 10)
-    P₁  = zeros(15, 15)
-    dP₁ = zeros(15, 15)
-    R0  = 6378.137e3
+    R0 = 6378.137e3
 
-    @test_throws ArgumentError igrfd(2020, 140e3, 45, 90, Val(:geodetic); P = P₀, dP = dP₀)
-    @test_throws ArgumentError igrfd(2020, 140e3, 45, 90, Val(:geodetic); P = P₀, dP = dP₁)
-    @test_throws ArgumentError igrfd(2020, 140e3, 45, 90, Val(:geodetic); P = P₁, dP = dP₀)
-    @test_nowarn igrfd(2020, 140e3, 45, 90, Val(:geodetic); P = P₁, dP = dP₁)
+    @test_nowarn igrfd(2020, 140e3, 45, 90, Val(:geodetic))
 
-    @test_throws ArgumentError igrfd(
-        2020, R0 + 140e3, 45, 90, Val(:geocentric); P = P₀, dP = dP₀
-    )
-    @test_throws ArgumentError igrfd(
-        2020, R0 + 140e3, 45, 90, Val(:geocentric); P = P₀, dP = dP₁
-    )
-    @test_throws ArgumentError igrfd(
-        2020, R0 + 140e3, 45, 90, Val(:geocentric); P = P₁, dP = dP₀
-    )
-    @test_nowarn igrfd(2020, R0 + 140e3, 45, 90, Val(:geocentric); P = P₁, dP = dP₁)
+    @test_nowarn igrfd(2020, R0 + 140e3, 45, 90, Val(:geocentric))
 
     @test_throws ArgumentError igrfd(2020, R0 + 140e3, -91, 90, Val(:geocentric))
     @test_throws ArgumentError igrfd(2020, R0 + 140e3, +91, 90, Val(:geocentric))

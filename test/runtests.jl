@@ -9,7 +9,6 @@ using Test
 using DelimitedFiles
 using LinearAlgebra
 using ReferenceFrameRotations
-using SatelliteToolboxBase: LowerTriangularStorage, RowMajor
 using SatelliteToolboxGeomagneticField
 using StaticArrays
 
@@ -22,10 +21,9 @@ end
 end
 
 # The quality, performance, and differentiation checks depend on packages that are not
-# guaranteed to work on prerelease versions of Julia (JET, AllocCheck, and Zygote).
+# guaranteed to work on prerelease versions of Julia (JET and Zygote).
 if isempty(VERSION.prerelease)
     using Aqua
-    using AllocCheck
     using JET
 
     @testset "Performance Tests" verbose = true begin
