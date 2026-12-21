@@ -240,7 +240,25 @@ const _IGRF_EPOCH_INTERVAL = 5
 # columns contain the degree and order, and the last column contains the secular variation.
 const _IGRF_NUM_EPOCHS = size(_IGRF_G, 2) - 3
 
-# Pre-compute Legendre coefficients.
-const _IGRF_LEGENDRE_COEFFICIENTS = LegendreCoefficients(Val(:schmidt), _IGRF_MAX_DEGREE)
-
 #! format: on
+
+"""
+    _igrf_dense_coefficients(table::Matrix{Float64}) -> Array{Float64, 3}
+
+Rearrange the coefficients in `table`, in which each row has the degree, the order, and the
+coefficients of all epochs, into an array whose element `[n + 1, m + 1, k]` is the
+coefficient of degree `n` and order `m` in the `k`-th epoch. The last epoch is the secular
+variation. The coefficients that are not available are zero.
+"""
+function _igrf_dense_coefficients(table::Matrix{Float64})
+    dense = zeros(_IGRF_MAX_DEGREE + 1, _IGRF_MAX_DEGREE + 1, _IGRF_NUM_EPOCHS + 1)
+
+    for row in eachrow(table)
+        dense[Int(row[1]) + 1, Int(row[2]) + 1, :] .= @view row[3:end]
+    end
+
+    return dense
+end
+
+const _IGRF_G_DENSE = _igrf_dense_coefficients(_IGRF_G)
+const _IGRF_H_DENSE = _igrf_dense_coefficients(_IGRF_H)

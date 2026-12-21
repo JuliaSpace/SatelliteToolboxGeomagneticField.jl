@@ -79,16 +79,8 @@ The following keywords are available:
     greater than 2030, when the accuracy of the model is reduced. If it is `Val(false)`, the
     code related to the warning is removed at compile time, enabling allocation-free calls
     (**Default** = `Val(true)`).
-- `P::Union{Nothing, AbstractMatrix}`: An optional matrix that must contain at least
-    `max_degree + 1 × max_degree + 1` real numbers that will be used to store the Legendre
-    coefficients, reducing the allocations. Its element type should be the output type `T`
-    to avoid loss of precision. If it is `nothing`, the matrix will be created when calling
-    the function.
-- `dP::Union{Nothing, AbstractMatrix}`: An optional matrix that must contain at least
-    `max_degree + 1 × max_degree + 1` real numbers that will be used to store the Legendre
-    derivative coefficients, reducing the allocations. Its element type should be the
-    output type `T` to avoid loss of precision. If it is `nothing`, the matrix will be
-    created when calling the function.
+- `P`, `dP`: Ignored. They were used to reduce the allocations, which is not necessary
+    anymore, and will be removed in the next breaking release.
 
 This function returns a `SVector{3, T}`, which is the geomagnetic field vector [nT] at the
 desired location represented in the NED reference system associated with the input
@@ -141,16 +133,8 @@ The following keywords are available:
     greater than 2030, when the accuracy of the model is reduced. If it is `Val(false)`, the
     code related to the warning is removed at compile time, enabling allocation-free calls
     (**Default** = `Val(true)`).
-- `P::Union{Nothing, AbstractMatrix}`: An optional matrix that must contain at least
-    `max_degree + 1 × max_degree + 1` real numbers that will be used to store the Legendre
-    coefficients, reducing the allocations. Its element type should be the output type `T`
-    to avoid loss of precision. If it is `nothing`, the matrix will be created when calling
-    the function.
-- `dP::Union{Nothing, AbstractMatrix}`: An optional matrix that must contain at least
-    `max_degree + 1 × max_degree + 1` real numbers that will be used to store the Legendre
-    derivative coefficients, reducing the allocations. Its element type should be the
-    output type `T` to avoid loss of precision. If it is `nothing`, the matrix will be
-    created when calling the function.
+- `P`, `dP`: Ignored. They were used to reduce the allocations, which is not necessary
+    anymore, and will be removed in the next breaking release.
 
 This function returns a `SVector{3, T}`, which is the geomagnetic field vector [nT] at the
 desired location represented in the NED reference system associated with the input

@@ -41,9 +41,8 @@ jobs:
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         with:
-          # The allocation checks require the `@inbounds` annotations to be honored, which
-          # is Julia's default. `yes` (the action's default) forces bounds checking and
-          # makes the stack-allocated `MVector`s of the IGRF kernel escape to the heap.
+          # `auto` is Julia's default. Hence, the allocation checks are performed with the same
+          # code that the users run. The action's default is `yes`.
           check_bounds: 'auto'
           force_latest_compatible_version: false
       - uses: julia-actions/julia-processcoverage@v1

@@ -69,18 +69,8 @@ If `R` is omitted, it defaults to `Val(:geocentric)`.
     greater than 2030, when the accuracy of the model is reduced. If it is `Val(false)`, the
     code related to the warning is removed at compile time, enabling allocation-free calls.
     (**Default** = `Val(true)`)
-- `P::Union{Nothing, AbstractMatrix}`: An optional matrix that must contain at least
-    `max_degree + 1 × max_degree + 1` real numbers that will be used to store the Legendre
-    coefficients, reducing the allocations. Its element type should be the output type `T`
-    to avoid loss of precision. If it is `nothing`, the matrix will be created when calling
-    the function.
-    (**Default** = `nothing`)
-- `dP::Union{Nothing, AbstractMatrix}`: An optional matrix that must contain at least
-    `max_degree + 1 × max_degree + 1` real numbers that will be used to store the Legendre
-    derivative coefficients, reducing the allocations. Its element type should be the
-    output type `T` to avoid loss of precision. If it is `nothing`, the matrix will be
-    created when calling the function.
-    (**Default** = `nothing`)
+- `P`, `dP`: Ignored. They were used to reduce the allocations, which is not necessary
+    anymore, and will be removed in the next breaking release.
 
 # Returns
 
@@ -157,18 +147,8 @@ If `R` is omitted, it defaults to `Val(:geocentric)`.
     greater than 2030, when the accuracy of the model is reduced. If it is `Val(false)`, the
     code related to the warning is removed at compile time, enabling allocation-free calls.
     (**Default** = `Val(true)`)
-- `P::Union{Nothing, AbstractMatrix}`: An optional matrix that must contain at least
-    `max_degree + 1 × max_degree + 1` real numbers that will be used to store the Legendre
-    coefficients, reducing the allocations. Its element type should be the output type `T`
-    to avoid loss of precision. If it is `nothing`, the matrix will be created when calling
-    the function.
-    (**Default** = `nothing`)
-- `dP::Union{Nothing, AbstractMatrix}`: An optional matrix that must contain at least
-    `max_degree + 1 × max_degree + 1` real numbers that will be used to store the Legendre
-    derivative coefficients, reducing the allocations. Its element type should be the
-    output type `T` to avoid loss of precision. If it is `nothing`, the matrix will be
-    created when calling the function.
-    (**Default** = `nothing`)
+- `P`, `dP`: Ignored. They were used to reduce the allocations, which is not necessary
+    anymore, and will be removed in the next breaking release.
 
 # Returns
 
@@ -224,13 +204,6 @@ function igrf(
     θ = T(π / 2) - T(λ)
     ϕ = T(Ω)
 
-    # Check if the position is at one of the geographic poles, where the east component of
-    # the field must be obtained by a limit since `sin(θ) = 0`.
-    at_pole = (θ == 0) || (θ == T(π))
-
-    # The input variable `r` is in [m], but all the algorithm requires it to be in [km].
-    r_km = T(r) / 1000
-
     # == Preliminary Setup =================================================================
 
     # Compute the index of the epoch used to obtain the coefficients, which are provided
@@ -239,75 +212,39 @@ function igrf(
     idx   = clamp(floor(Int, (date - 1900) / _IGRF_EPOCH_INTERVAL) + 1, 1, _IGRF_NUM_EPOCHS)
     epoch = 1900 + (idx - 1) * _IGRF_EPOCH_INTERVAL
 
-    # We must jump the first two columns that are reserved for the degree and order.
-    idx += 2
-
-    # Compute the elapsed time from the epoch of the coefficient selected by `idx`.
+    # Elapsed time from the epoch of the coefficient selected by `idx`.
     Δt = T(date - epoch)
 
     # Compute the maximum spherical harmonic degree for the selected date, which is 10 for
     # the epochs before 1995, and clamp it with the one requested by the user.
     n_max = clamp(max_degree, 1, (epoch < 1995) ? 10 : _IGRF_MAX_DEGREE)
 
-    # Check if the matrices related to Legendre must be computed.
-    if isnothing(P)
-        P = LowerTriangularStorage{RowMajor, T}(n_max + 1)
-
+    # == Linear Model of the Coefficients ==================================================
+    #
+    # If the date lies between two epochs, the coefficients are interpolated. If the date is
+    # after the last epoch with measurements, they are extrapolated linearly using the
+    # secular variation, as in the reference implementation.
+    idx₁, w₀, w₁ = if date >= _IGRF_LAST_YEAR_WITH_MEASUREMENTS
+        _IGRF_NUM_EPOCHS + 1, one(T), Δt
     else
-        # If the user passed a matrix, we must check if there are enough space to store the
-        # coefficients.
-        rows, cols = size(P)
-
-        if (rows < n_max + 1) || (cols < n_max + 1)
-            throw(
-                ArgumentError(
-                    "Matrix `P` must have at least $(n_max + 1) rows and columns."
-                ),
-            )
-        end
+        w = Δt / _IGRF_EPOCH_INTERVAL
+        idx + 1, 1 - w, w
     end
 
-    if isnothing(dP)
-        dP = LowerTriangularStorage{RowMajor, T}(n_max + 1)
+    G = _IgrfCoefficients(_IGRF_G_DENSE, idx, idx₁, w₀, w₁)
+    H = _IgrfCoefficients(_IGRF_H_DENSE, idx, idx₁, w₀, w₁)
 
-    else
-        # If the user passed a matrix, we must check if there are enough space to store the
-        # coefficients.
-        rows, cols = size(dP)
+    # == Geomagnetic Field =================================================================
 
-        if (rows < n_max + 1) || (cols < n_max + 1)
-            throw(
-                ArgumentError(
-                    "Matrix `dP` must have at least $(n_max + 1) rows and columns."
-                ),
-            )
-        end
-    end
+    # The reference radius must have the same unit as the input `r`, which is [m].
+    a = T(1000 * _IGRF_A)
+    V = Irregular(Schmidt, G, H; radius = a, scale = a, degree = n_max, order = n_max)
 
-    # == Geomagnetic Potential Gradient ====================================================
+    # The field is `B = -∇V`. The gradient is represented in the local basis (outward,
+    # south, east), which is also well-defined at the poles.
+    ∂r, ∂θ, ∂ϕ = gradient(V, SphericalPoint(T(r), θ, ϕ))
 
-    dVr, dVϕ, dVθ = _igrf_geomagnetic_potential_gradient(
-        n_max,
-        idx,
-        r_km,
-        θ,
-        ϕ,
-        Δt,
-        date >= _IGRF_LAST_YEAR_WITH_MEASUREMENTS,
-        at_pole,
-        P,
-        dP,
-    )
-
-    # == Compute the Geomagnetic Field Vector in the Geocentric Reference Frame ============
-
-    x = +dVθ / r_km
-    y = at_pole ? -dVϕ / r_km : -dVϕ / (r_km * sin(θ))
-    z = dVr
-
-    B_gc = SVector{3, T}(x, y, z)
-
-    return B_gc
+    return SVector{3, T}(∂θ, -∂ϕ, ∂r)
 end
 
 function igrf(
@@ -346,8 +283,6 @@ function igrf(
         Val(:geocentric);
         max_degree = max_degree,
         show_warnings = show_warnings,
-        P = P,
-        dP = dP,
     )
 
     # Convert to geodetic coordinates.
@@ -397,184 +332,26 @@ function _check_latitude_and_longitude(λ::Number, Ω::Number, ::Val{:deg})
 end
 
 """
-    _igrf_geomagnetic_potential_gradient(n_max::Int, idx::Int, r_km::T, θ::T, ϕ::T, Δt::T, extrapolate::Bool, at_pole::Bool, P::AbstractMatrix, dP::AbstractMatrix) where T<:Number -> NTuple{3, T}
+    struct _IgrfCoefficients{T} <: AbstractMatrix{T}
 
-Compute the gradient of the geomagnetic potential.
+Lazy matrix with the IGRF coefficients at a given date, in which the element
+`[n + 1, m + 1]` has degree `n` and order `m`. It is the linear combination
+`w₀ * table[:, :, k₀] + w₁ * table[:, :, k₁]`.
 
-# Arguments
-
-- `n_max::Int`: Maximum degree when computing the potential in the spherical harmonics.
-- `idx::Int`: Column of the matrices `_IGRF_G` and `_IGRF_H` related to the desired epoch.
-- `r_km::T`: Distance from the Earth's center [km].
-- `θ::T`: Geocentric co-latitude [rad] ∈ [0, π].
-- `ϕ::T`: East-longitude [rad].
-- `Δt::T`: Elapsed time from the epoch related to the column `idx` [year].
-- `extrapolate::Bool`: If `true`, the desired date is after the last epoch with
-    measurements (`_IGRF_LAST_YEAR_WITH_MEASUREMENTS`). Hence, the coefficients are
-    extrapolated using their time-derivative stored in the last column of the matrices
-    `_IGRF_G` and `_IGRF_H`. Otherwise, they are interpolated between the columns `idx`
-    and `idx + 1`.
-- `at_pole::Bool`: If `true`, the position is at one of the geographic poles (`θ = 0` or
-    `θ = π`). In this case, the derivative with respect to `ϕ` is replaced by the limit
-    `∂V/∂ϕ / sin(θ)` so that the east component of the field can be obtained without
-    dividing by `sin(θ) = 0`.
-- `P::AbstractMatrix`: An auxiliary matrix to compute the values of the Legendre associated
-    functions. It must have a dimension equal to or greater than `n_max + 1 × n_max + 1`.
-- `dP::AbstractMatrix`: An auxiliary matrix to compute the derivatives of the Legendre
-    associated functions. It must have a dimension equal to or greater than
-    `n_max + 1 × n_max + 1`.
-
-!!! warning
-
-    This is a low-level function. It does not perform any verification related to the
-    inputs.
-
-# Returns
-
-- `T`: Potential derivative with respect to `r`: `∂V/∂r`.
-- `T`: Potential derivative with respect to `ϕ`: `∂V/∂ϕ`. If `at_pole` is `true`, the
-    returned value is the limit of `∂V/∂ϕ / sin(θ)` at the pole instead.
-- `T`: Potential derivative with respect to `θ`: `∂V/∂θ`.
+Computing the elements on demand keeps `igrf` free of allocations.
 """
-function _igrf_geomagnetic_potential_gradient(
-    n_max::Int,
-    idx::Int,
-    r_km::T,
-    θ::T,
-    ϕ::T,
-    Δt::T,
-    extrapolate::Bool,
-    at_pole::Bool,
-    P::AbstractMatrix,
-    dP::AbstractMatrix,
-) where {T <: Number}
-    # Auxiliary variables to select the IGRF coefficients.
-    a = T(_IGRF_A)
-    H = _IGRF_H
-    G = _IGRF_G
+struct _IgrfCoefficients{T} <: AbstractMatrix{T}
+    table::Array{Float64, 3}
+    k₀::Int
+    k₁::Int
+    w₀::T
+    w₁::T
+end
 
-    # Auxiliary variables to improve computational speed.
-    sin_ϕ, cos_ϕ = sincos(ϕ)
-    cos_θ = cos(θ)
-    ratio = a / r_km
-    fact = ratio
+Base.size(C::_IgrfCoefficients) = (size(C.table, 1), size(C.table, 2))
 
-    # == Linear Model of the Coefficients ==================================================
-    #
-    # The coefficients at the desired date are obtained by the linear combination:
-    #
-    #   Cnm = w₀ * C[k, c₀] + w₁ * C[k, c₁],
-    #
-    # where `C` is one of the coefficient matrices. If the date lies between two epochs,
-    # the columns are those epochs and the weights interpolate them. If the date is after
-    # the last epoch with measurements, the second column is the secular variation and the
-    # weights extrapolate the coefficients linearly, as in the reference implementation.
-    # Both matrices have the same number of columns.
-    c₀ = idx
-
-    if extrapolate
-        c₁ = size(G, 2)
-        w₀ = T(1)
-        w₁ = Δt
-    else
-        c₁ = idx + 1
-        w₁ = Δt / T(_IGRF_EPOCH_INTERVAL)
-        w₀ = T(1) - w₁
-    end
-
-    # == Sine and Cosine of the Multiples of the Longitude =================================
-    #
-    # Compute `sin(m * ϕ)` and `cos(m * ϕ)` for `m ∈ [0, n_max]` once using the Chebyshev
-    # recurrence. The vectors are stack allocated since they do not escape this function.
-    sin_mϕ = MVector{_IGRF_MAX_DEGREE + 1, T}(undef)
-    cos_mϕ = MVector{_IGRF_MAX_DEGREE + 1, T}(undef)
-
-    @inbounds begin
-        sin_mϕ[1] = T(0)
-        cos_mϕ[1] = T(1)
-        sin_mϕ[2] = sin_ϕ
-        cos_mϕ[2] = cos_ϕ
-
-        for m in 2:n_max
-            sin_mϕ[m + 1] = 2cos_ϕ * sin_mϕ[m] - sin_mϕ[m - 1]
-            cos_mϕ[m + 1] = 2cos_ϕ * cos_mϕ[m] - cos_mϕ[m - 1]
-        end
-    end
-
-    # == Initialization of Variables =======================================================
-
-    dVr = T(0)  # ........................ Derivative of the Geomagnetic potential w.r.t. r.
-    dVθ = T(0)  # ........................ Derivative of the Geomagnetic potential w.r.t. θ.
-    dVϕ = T(0)  # ........................ Derivative of the Geomagnetic potential w.r.t. ϕ.
-    kg  = 1     # ............................ Index to obtain the values of the matrix `G`.
-    kh  = 1     # ............................ Index to obtain the values of the matrix `H`.
-
-    # Compute the Schmidt quasi-normalized associated Legendre functions and their first
-    # order derivative, neglecting the phase term. We must pass the maximum degree and
-    # order explicitly. Otherwise, those functions will infer them from the matrix
-    # dimensions, leading to unnecessary computations or even errors if the user passes
-    # matrices larger than `n_max + 1 × n_max + 1`.
-    legendre!(P, θ, _IGRF_LEGENDRE_COEFFICIENTS, n_max, n_max; ph_term = false)
-    dlegendre!(dP, θ, P, _IGRF_LEGENDRE_COEFFICIENTS, n_max, n_max; ph_term = false)
-
-    @inbounds for n in 1:n_max
-        aux_dVr = T(0)
-        aux_dVθ = T(0)
-        aux_dVϕ = T(0)
-
-        # == Compute the Contributions When `m = 0` ========================================
-
-        Gnm = w₀ * T(G[kg, c₀]) + w₁ * T(G[kg, c₁])
-        kg += 1
-
-        aux_dVr += Gnm * P[n + 1, 1]
-        aux_dVθ += Gnm * dP[n + 1, 1]
-
-        # == Compute the Contributions When `m ∈ [1, n]` ===================================
-
-        for m in 1:n
-            s_mϕ = sin_mϕ[m + 1]
-            c_mϕ = cos_mϕ[m + 1]
-
-            # == Compute the Coefficients `G_nm` and `H_nm` ================================
-
-            Gnm = w₀ * T(G[kg, c₀]) + w₁ * T(G[kg, c₁])
-            Hnm = w₀ * T(H[kh, c₀]) + w₁ * T(H[kh, c₁])
-            kg += 1
-            kh += 1
-
-            GcHs_nm = Gnm * c_mϕ + Hnm * s_mϕ
-            GsHc_nm = Gnm * s_mϕ - Hnm * c_mϕ
-
-            # == Compute the Contributions for `m` =========================================
-
-            P_nm  = P[n + 1, m + 1]
-            dP_nm = dP[n + 1, m + 1]
-
-            aux_dVr += GcHs_nm * P_nm
-            aux_dVθ += GcHs_nm * dP_nm
-
-            # At the poles, `P_nm / sin(θ)` tends to `dP_nm * cos(θ)` for `m = 1` and to 0
-            # for `m > 1`, when `dP_nm` is also 0. Hence, we can use the derivative to obtain
-            # the limit of the east component, as in the reference implementation.
-            aux_dVϕ += at_pole ? -m * GsHc_nm * dP_nm * cos_θ : -m * GsHc_nm * P_nm
-        end
-
-        # == Perform Final Computations Related to the Summation in `n` ====================
-
-        # fact = (a / r)^(n + 1)
-        fact *= ratio
-
-        # The derivative with respect to `r` of `(a / r)^(n + 1)` adds the factor
-        # `-(n + 1) / r`. The division by `r` is performed only once after the loop.
-        dVr += -(n + 1) * fact * aux_dVr
-        dVϕ += fact * aux_dVϕ
-        dVθ += fact * aux_dVθ
-    end
-
-    dVr *= a / r_km
-    dVϕ *= a
-    dVθ *= a
-
-    return dVr, dVϕ, dVθ
+Base.@propagate_inbounds function Base.getindex(
+    C::_IgrfCoefficients{T}, i::Int, j::Int
+) where {T}
+    return C.w₀ * T(C.table[i, j, C.k₀]) + C.w₁ * T(C.table[i, j, C.k₁])
 end

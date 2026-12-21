@@ -1,8 +1,8 @@
 ## Description #############################################################################
 #
 # Zygote extension for the SatelliteToolboxGeomagneticField.jl package. It is needed
-# because `igrf` mutates matrices, and changing this behavior would require a large rework.
-# Hence, we use ForwardDiff to compute the derivatives of this function.
+# because `igrf` evaluates scalar loops, which Zygote does not handle efficiently. Since the
+# function has only four inputs, we use ForwardDiff to compute its derivatives.
 #
 ############################################################################################
 
@@ -36,8 +36,6 @@ function ChainRulesCore.rrule(
         Val(:geocentric);
         max_degree = max_degree,
         show_warnings = show_warnings,
-        P = P,
-        dP = dP,
     )
 
     function _igrf_pullback(Δ)
